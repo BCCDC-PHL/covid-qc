@@ -2,8 +2,10 @@
   (:require-macros [cljs.core.async.macros :refer [go]])
   (:require [clojure.set]
             [reagent.core :as r] 
-            [reagent.dom :as rdom]
             [reagent.dom.server]
+            [reagent.dom.client :as rdomc]
+            [ag-grid-community :refer [ModuleRegistry AllCommunityModule]]
+            [ag-grid-react :refer [AgGridReact]]
             [cljs-http.client :as http]
             [cljs.core.async :refer [<!]]
             [ag-grid-react :as ag-grid]
@@ -13,17 +15,15 @@
 (defonce db (r/atom {}))
 
 
-(def app-version "v0.3.1")
-
-
-(def url-prefix "")
+(def app-version "v0.4.0")
 
 
 (def genome-completeness-qc-threshold 0.85)
 
 
-(defn mean [coll]
+(defn mean
   "Calculate the artithmetic mean of a collection of numbers"
+  [coll]
   (/ (reduce + coll) (count coll)))
 
 
@@ -43,20 +43,21 @@
 
 
 (defn load-plates-by-run []
-  (go (let [response (<! (http/get (str url-prefix "data/plates_by_run.json")))]
+  (go (let [response (<! (http/get "data/plates_by_run.json"))]
         (swap! db assoc-in [:runs] (:body response)))))
 
 
 (defn load-ncov-tools-qc-summary [run-id plate-id]
   (go (let [filename (str run-id "_" plate-id "_summary_qc.json")
-            path (str url-prefix "data/ncov-tools-summary/" filename)
+            path (str "data/ncov-tools-summary/" filename)
             response (<! (http/get path))]
-        (if (= 200 (:status response))
+        (cond (= 200 (:status response))
           (swap! db assoc-in [:ncov-tools-qc-summaries plate-id] (:body response))))))
 
 
-(defn summarize-artic-qc-summary-by-plate [artic-qc-summary plate-id]
+(defn summarize-artic-qc-summary-by-plate 
   "Take a full artic 'qc' and compute some relevant summary stats for a specific plate"
+  [artic-qc-summary plate-id]
   (let [artic-qc-summary-for-plate (filter #(= (:plate_id %) plate-id) artic-qc-summary)
         num-libraries (count artic-qc-summary-for-plate)
         failed-libraries (filter #(< (/ (:genome_completeness %) 100) genome-completeness-qc-threshold) artic-qc-summary-for-plate)
@@ -66,8 +67,9 @@
      :percent_failed percent-failed}))
 
 
-(defn summarize-ncov-tools-qc-summary [ncov-tools-qc-summary]
+(defn summarize-ncov-tools-qc-summary 
   "Take a full ncov-tools 'summary_qc' and compute some relevant summary stats"
+  [ncov-tools-qc-summary]
   (let [num-libraries (count ncov-tools-qc-summary)
         failed-libraries (filter #(< (:genome_completeness %) genome-completeness-qc-threshold) ncov-tools-qc-summary)
         num-failed (count failed-libraries)
@@ -88,28 +90,18 @@
 
 (defn load-artic-qc-summary [run-id]
   (go (let [filename (str run-id "_qc.json")
-            path (str url-prefix "data/artic-qc/" filename)
+            path (str "data/artic-qc/" filename)
             response (<! (http/get path))]
-        (if (= 200 (:status response))
+        (cond (= 200 (:status response))
           (swap! db assoc-in [:artic-qc-summaries run-id] (:body response))))))
 
 
 (defn load-amplicon-coverage [run-id library-id]
   (go (let [filename (str library-id "_amplicon_depth.json")
-            path (str url-prefix "data/ncov-tools-qc-sequencing/" run-id "/" filename)
+            path (str "data/ncov-tools-qc-sequencing/" run-id "/" filename)
             response (<! (http/get path))]
-        (if (= 200 (:status response))
+        (cond (= 200 (:status response))
           (swap! db assoc-in [:selected-amplicon-coverage (keyword library-id)] (:body response))))))
-
-
-(defn debug-view []
-  (let [current-debug (:debug-view @db)
-        toggle-debug #(swap! db assoc :debug-view (not current-debug))]
-    [:div
-     [:button {:on-click toggle-debug} "Toggle Debug View"]
-     [:div.debug {:style {:background-color "#CDCDCD" :display (if (:debug-view @db) "block" "none")}}
-      [:pre [:code {:style {:font-family "monospace" }}
-             (with-out-str (pprint (select-keys @db [:debug-view :selected-runs :selected-plate :selected-libraries :selected-run-artic-qc-summary :selected-plate-ncov-tools-qc-summary])))]]]]))
 
 
 (defn header []
@@ -121,7 +113,7 @@
                   :align-items "center"}}
     [:h1 {:style {:font-family "Arial" :color "#004a87"}} "COVID-19 Genomics QC"][:p {:style {:font-family "Arial" :color "grey" :justify-self "start"}} app-version]]
    [:div {:style {:display "grid" :align-self "center" :justify-self "end"}}
-    [:img {:src (str url-prefix "images/bccdc_logo.svg") :height "48px"}]]])
+    [:img {:src "images/bccdc_logo.svg" :height "48px"}]]])
 
 
 (defn get-selected-rows [e]
@@ -131,9 +123,10 @@
            .getSelectedNodes)))
 
 
-(defn expand-run [run]
+(defn expand-run 
   "Takes a run with shape {:run_id 'RUNID' :plate_ids [1 2 3]}
-   and expands to ({:run_id 'RUNID' :plate_id 1} {:run_id 'RUNID' :plate_id 2} {:run_id 'RUNID' :plate_id 3})"
+  and expands to ({:run_id 'RUNID' :plate_id 1} {:run_id 'RUNID' :plate_id 2} {:run_id 'RUNID' :plate_id 3})"
+  [run]
   (let [run-id (:run_id run)
         plate-ids (:plate_ids run)]
     (map #(assoc {:run_id run-id} :plate_id %) plate-ids)))
@@ -141,8 +134,7 @@
 
 (defn plate-selected [e]
   (let [selected-plate-id (:plate_id (first (get-selected-rows e)))]
-    (do
-      (swap! db assoc-in [:selected-plate-id] selected-plate-id))))
+    (swap! db assoc-in [:selected-plate-id] selected-plate-id)))
 
 
 (defn run-selected [e]
@@ -153,26 +145,28 @@
         newly-selected-runs (filter #(in? newly-selected-run-ids (:run_id %)) (:runs @db))
         newly-selected-runs-expanded (mapcat expand-run newly-selected-runs) ;; ({:run_id a :plate_id 1} {:run_id a :plate_id 2} {:run_id b :plate_id 1} {:run_id b :plate_id 2})
         currently-loaded-ncov-tools-qc-summary-plate-ids (:ncov-tools-qc-summaries @db)]
+    (doall
+     (map #(load-ncov-tools-qc-summary (:run_id %) (:plate_id %)) newly-selected-runs-expanded))
+    (doall
+     (map load-artic-qc-summary newly-selected-run-ids))
+    (swap! db assoc-in [:selected-run-ids] currently-selected-run-ids)))
+
+
+(defn library-selected
+  ""
+  [e]
+  (swap! db assoc-in [:selected-libraries] (get-selected-rows e))
+  (if (:selected-libraries @db)
     (do
+      (swap! db assoc-in [:selected-amplicon-coverage] nil)
       (doall
-       (map #(load-ncov-tools-qc-summary (:run_id %) (:plate_id %)) newly-selected-runs-expanded))
-      (doall
-       (map load-artic-qc-summary newly-selected-run-ids))
-      (swap! db assoc-in [:selected-run-ids] currently-selected-run-ids))))
+       (map #(apply load-amplicon-coverage %) (map (juxt :run_id :library_id) (:selected-libraries @db)))))
+    (swap! db assoc-in [:selected-amplicon-coverage] nil)))
 
 
-(defn library-selected [e]
-  (do
-    (swap! db assoc-in [:selected-libraries] (get-selected-rows e))
-    (if (:selected-libraries @db)
-      (do
-        (swap! db assoc-in [:selected-amplicon-coverage] nil)
-        (doall
-         (map #(apply load-amplicon-coverage %) (map (juxt :run_id :library_id) (:selected-libraries @db)))))
-      (swap! db assoc-in [:selected-amplicon-coverage] nil))))
-
-
-(defn get-plates-for-run-id [run-id]
+(defn get-plates-for-run-id 
+  ""
+  [run-id]
   (mapcat expand-run (filter #(= run-id (:run_id %)) (:runs @db))))
 
 
@@ -209,9 +203,9 @@
 (defn plates-table []
   (let [selected-runs (filter #(in? (:selected-run-ids @db) (:run_id %)) (:runs @db))
         plates-for-selected-runs (mapcat get-plates-for-run-id (map :run_id selected-runs))
-        add-tree-link #(assoc % :tree_link (str url-prefix "data/ncov-tools-plots/tree-snps/" (:run_id %) "_" (:plate_id %) "_tree_snps.pdf"))
-        add-coverage-link #(assoc % :coverage_profile_link (str url-prefix "data/ncov-tools-plots/depth-by-position/" (:run_id %) "_" (:plate_id %) "_depth_by_position.pdf"))
-        add-heatmap-link #(assoc % :coverage_heatmap_link (str url-prefix "data/ncov-tools-plots/depth-heatmap/" (:run_id %) "_" (:plate_id %) "_amplicon_coverage_heatmap.pdf"))
+        add-tree-link #(assoc % :tree_link (str "data/ncov-tools-plots/tree-snps/" (:run_id %) "_" (:plate_id %) "_tree_snps.pdf"))
+        add-coverage-link #(assoc % :coverage_profile_link (str "data/ncov-tools-plots/depth-by-position/" (:run_id %) "_" (:plate_id %) "_depth_by_position.pdf"))
+        add-heatmap-link #(assoc % :coverage_heatmap_link (str "data/ncov-tools-plots/depth-heatmap/" (:run_id %) "_" (:plate_id %) "_amplicon_coverage_heatmap.pdf"))
         merge-artic-qc-summary #(merge % (summarize-artic-qc-summary-by-plate (get (:artic-qc-summaries @db) (:run_id %)) (:plate_id %)))
         merge-ncov-tools-qc-summary-summary #(merge % (summarize-ncov-tools-qc-summary (get (:ncov-tools-qc-summaries @db) (:plate_id %))))
         row-data (->> plates-for-selected-runs
@@ -345,7 +339,7 @@
                                                      :yKeys (map name samples) :yNames (map name samples)
                                                      :grouped true}]}}]]))
 
-(defn root []
+(defn app []
   [:div {:style {:display "grid"
                  :grid-template-columns "1fr"
                  :grid-gap "4px 4px"}}
@@ -370,14 +364,33 @@
     [libraries-table]
     [amplicon-coverage-plot]]
    
-   #_[debug-view]
    ])
 
-(defn main []
-  (load-plates-by-run)
-  (rdom/render [root] (js/document.getElementById "app")))
+;;
 
-(set! (.-onload js/window) main)
+(defonce root
+  (when (exists? js/document)
+    (rdomc/create-root (.getElementById js/document "app"))))
+
+(defn render
+  "Render the app into the root app div."
+  []
+  (rdomc/render root [app]))
+
+(defn ^:dev/after-load re-render
+  "Hot-reload hook called by shadow-cljs after code changes.
+  Re-renders from root so that new component definitions take effect.
+  State is preserved because it lives in `defonce` app state db atom."
+  []
+  (render))
+
+(defn ^:export init
+  "Exported entry point called by shadow-cljs on page load."
+  []
+  (.registerModules ModuleRegistry #js [AllCommunityModule])
+  (load-plates-by-run)
+  (render))
+
 
 (comment
 
