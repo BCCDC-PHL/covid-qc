@@ -5,7 +5,7 @@
         reagent/reagent {:mvn/version "2.0.1"
                          :exclusions [cljsjs/react cljsjs/react-dom]}}
  :aliases {:dev {:extra-paths ["src/dev"]
-                 :extra-deps {thheller/shadow-cljs {:mvn/version "3.4.11"}
+                 :extra-deps {thheller/shadow-cljs {:mvn/version "3.5.15"}
                               binaryage/devtools {:mvn/version "1.0.7"}
                               djblue/portal {:mvn/version "0.65.0"}}}
            :test {:extra-deps {org.clojure/test.check {:mvn/version "1.1.1"}}
