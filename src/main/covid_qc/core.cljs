@@ -235,32 +235,41 @@
 
 (defn app []
   (let [db-state @db]
-    [:div {:style {:display "grid"
-                   :grid-template-columns "1fr"
-                   :grid-gap "4px 4px"}}
-
+    [:div.app
      [c/header app-version]
+     [:div.app-body
+      [c/panel-group {:orientation "vertical" :style {:height "100%"}}
 
-     [:div {:style {:display "grid"
-                    :grid-template-columns "2fr 5fr"
-                    :gap "4px"}}
-      [c/runs-table {:row-data (runs-row-data (:runs db-state))
-                     :on-selection-changed run-selected}]
-      [c/plates-table {:row-data (plates-row-data db-state)
-                       :on-selection-changed plate-selected}]]
+       [c/panel {:id "runs-plates-row" :defaultSize "30" :minSize "10"}
+        [c/panel-group {:orientation "horizontal"}
+         [c/panel {:id "runs" :defaultSize "28" :minSize "10"}
+          [c/runs-table {:row-data (runs-row-data (:runs db-state))
+                         :on-selection-changed run-selected}]]
+         [c/resize-handle]
+         [c/panel {:id "plates" :minSize "10"}
+          [c/plates-table {:row-data (plates-row-data db-state)
+                           :on-selection-changed plate-selected}]]]]
 
-     [:div.plots-container {:style {:display "grid"
-                                    :grid-template-columns "1fr 1fr"
-                                    :gap "4px"}}
-      [c/completeness-by-ct-plot (completeness-by-ct-data db-state)]
-      [c/variants-histogram-plot (variants-histogram-data db-state)]]
+       [c/resize-handle]
 
-     [:div {:style {:display "grid"
-                    :grid-template-columns "1fr 1fr"
-                    :gap "4px"}}
-      [c/libraries-table {:row-data (libraries-row-data db-state)
-                          :on-selection-changed library-selected}]
-      [c/amplicon-coverage-plot (amplicon-coverage-data (:selected-amplicon-coverage db-state))]]]))
+       [c/panel {:id "plots-row" :defaultSize "35" :minSize "10"}
+        [c/panel-group {:orientation "horizontal"}
+         [c/panel {:id "completeness-by-ct" :defaultSize "50" :minSize "10"}
+          [c/completeness-by-ct-plot (completeness-by-ct-data db-state)]]
+         [c/resize-handle]
+         [c/panel {:id "variants-histogram" :minSize "10"}
+          [c/variants-histogram-plot (variants-histogram-data db-state)]]]]
+
+       [c/resize-handle]
+
+       [c/panel {:id "libraries-coverage-row" :defaultSize "35" :minSize "10"}
+        [c/panel-group {:orientation "horizontal"}
+         [c/panel {:id "libraries" :defaultSize "50" :minSize "10"}
+          [c/libraries-table {:row-data (libraries-row-data db-state)
+                              :on-selection-changed library-selected}]]
+         [c/resize-handle]
+         [c/panel {:id "amplicon-coverage" :minSize "10"}
+          [c/amplicon-coverage-plot (amplicon-coverage-data (:selected-amplicon-coverage db-state))]]]]]]]))
 
 ;;
 

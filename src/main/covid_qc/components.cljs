@@ -5,6 +5,7 @@
   (:require [reagent.core :as r]
             [ag-grid-react :refer [AgGridReact]]
             [ag-charts-react :refer [AgCharts]]
+            [react-resizable-panels :refer [Group Panel Separator]]
             [covid-qc.run-id :as run-id]))
 
 
@@ -13,19 +14,42 @@
 (def ag-charts (r/adapt-react-class AgCharts))
 
 
+;; Resizable layout
+;;
+;; Thin wrappers around react-resizable-panels. A `panel-group` lays out its
+;; `panel` children in a row (:orientation "horizontal") or column
+;; ("vertical"); put a `resize-handle` between panels to let users drag
+;; the boundary. Panel sizes given as strings are percentages.
+
+(def panel-group (r/adapt-react-class Group))
+
+(def ^:private panel* (r/adapt-react-class Panel))
+
+(defn panel
+  "A resizable panel. Its content is given the panel's full height so
+  tables and charts inside can size themselves with height: 100%."
+  [props & children]
+  (into [panel* (update props :style #(merge {:height "100%"} %))] children))
+
+(def separator (r/adapt-react-class Separator))
+
+(defn resize-handle []
+  [separator {:className "resize-handle"}])
+
+
 ;; Header
 
 (defn header
   "Page header with title, app version and logo."
   [app-version]
-  [:header {:style {:display "grid"
-                    :grid-template-columns "repeat(2, 1fr)"
-                    :align-items "center"}}
+  [:header.app-header {:style {:display "grid"
+                               :grid-template-columns "repeat(2, 1fr)"
+                               :align-items "center"}}
    [:div {:style {:display "grid"
                   :grid-template-columns "repeat(2, 1fr)"
                   :align-items "center"}}
-    [:h1 {:style {:font-family "Arial" :color "#004a87"}} "COVID-19 Genomics QC"]
-    [:p {:style {:font-family "Arial" :color "grey" :justify-self "start"}} app-version]]
+    [:h1 {:style {:font-family "Arial" :color "#004a87" :margin 0}} "COVID-19 Genomics QC"]
+    [:p {:style {:font-family "Arial" :color "grey" :justify-self "start" :margin 0}} app-version]]
    [:div {:style {:display "grid" :align-self "center" :justify-self "end"}}
     [:img {:src "images/bccdc_logo.svg" :height "48px"}]]])
 
@@ -79,7 +103,7 @@
   "Sequencing runs table. Multiple runs may be selected."
   [{:keys [row-data on-selection-changed]}]
   [:div {:class "ag-theme-balham"
-         :style {:height 256}}
+         :style {:height "100%"}}
    [ag-grid-react
     {:columnDefs runs-table-column-defs
      :defaultColDef default-col-def
@@ -91,6 +115,7 @@
                     :checkboxes true
                     :headerCheckbox false}
      :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
+     :onGridSizeChanged #(-> % .-api .sizeColumnsToFit)
      :onSelectionChanged on-selection-changed}]])
 
 
@@ -163,7 +188,7 @@
   "Plates for the selected runs. A single plate may be selected."
   [{:keys [row-data on-selection-changed]}]
   [:div {:class "ag-theme-balham"
-         :style {:height 256}}
+         :style {:height "100%"}}
    [ag-grid-react
     {:columnDefs plates-table-column-defs
      :defaultColDef default-col-def
@@ -176,6 +201,7 @@
      :rowSelection {:mode "singleRow"
                     :checkboxes true}
      :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
+     :onGridSizeChanged #(-> % .-api .sizeColumnsToFit)
      :onSelectionChanged on-selection-changed}]])
 
 
@@ -219,7 +245,7 @@
   "Libraries on the selected plate. Multiple libraries may be selected."
   [{:keys [row-data on-selection-changed]}]
   [:div {:class "ag-theme-balham"
-         :style {:height 256}}
+         :style {:height "100%"}}
    [ag-grid-react
     {:columnDefs libraries-table-column-defs
      :defaultColDef default-col-def
@@ -232,6 +258,7 @@
                     :headerCheckbox true
                     :selectAll "filtered"}
      :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
+     :onGridSizeChanged #(-> % .-api .sizeColumnsToFit)
      :onSelectionChanged on-selection-changed}]])
 
 
@@ -241,9 +268,10 @@
   "Scatter plot of genome completeness (%) against qPCR Ct.
   `data` is a seq of maps with :library_id, :qpcr_ct and :genome_completeness."
   [data]
-  [:div {:style {:border "1px solid lightgrey"}}
+  [:div.chart-container
    [ag-charts
-    {:options {:legend {:enabled false}
+    {:style {:height "100%" :width "100%"}
+     :options {:legend {:enabled false}
                :data data
                :title {:text "Completeness by qPCR Ct"}
                :series [{:type "scatter"
@@ -264,9 +292,10 @@
   `data` is a seq of maps with :num_variants_indel, :num_consensus_iupac
   and :num_consensus_snvs."
   [data]
-  [:div {:style {:border "1px solid lightgrey"}}
+  [:div.chart-container
    [ag-charts
-    {:options {:legend {:enabled true}
+    {:style {:height "100%" :width "100%"}
+     :options {:legend {:enabled true}
                :data data
                :title {:text "Variant Histogram"}
                :series (for [[x-key y-name] [["num_variants_indel" "Indels"]
@@ -285,9 +314,10 @@
   `data` is a seq of maps with :amplicon_num plus one key per library ID;
   `library-ids` is the seq of those library IDs (strings)."
   [{:keys [data library-ids]}]
-  [:div {:style {:border "1px solid lightgrey"}}
+  [:div.chart-container
    [ag-charts
-    {:options {:legend {:enabled true}
+    {:style {:height "100%" :width "100%"}
+     :options {:legend {:enabled true}
                :data data
                :title {:text "Amplicon Coverage"}
                :series (for [library-id library-ids]

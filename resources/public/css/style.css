@@ -1,0 +1,56 @@
+/* The app fills the viewport (the iframe, when embedded) without scrolling.
+   --app-top-offset reserves space for the wrapper's menu button, which
+   overlays the top of the page. Set it to 0px if the page isn't embedded. */
+:root {
+  --app-top-offset: 16px;
+  --app-gap: 4px;
+  --resize-handle-size: 6px;
+  --resize-handle-color: #e2e2e2;
+  --resize-handle-active-color: #004a87;
+}
+
+html, body, #app {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+.app {
+  box-sizing: border-box;
+  height: 100%;
+  padding: var(--app-top-offset) var(--app-gap) var(--app-gap);
+  display: flex;
+  flex-direction: column;
+  gap: var(--app-gap);
+}
+
+.app-header {
+  flex: 0 0 auto;
+}
+
+.app-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.chart-container {
+  box-sizing: border-box;
+  height: 100%;
+  border: 1px solid lightgrey;
+}
+
+/* flex-basis is the handle's width in a row and its height in a column. */
+.resize-handle {
+  flex: 0 0 var(--resize-handle-size);
+  background-color: var(--resize-handle-color);
+  border-radius: 2px;
+  transition: background-color 0.15s;
+}
+
+.resize-handle:hover,
+.resize-handle:active,
+.resize-handle:focus-visible,
+.resize-handle[data-separator="active"] {
+  background-color: var(--resize-handle-active-color);
+  outline: none;
+}
