@@ -1,5 +1,9 @@
+.clj-kondo
+.lsp
+.portal
 .cpcache
 .nrepl-port
 target
 node_modules
 resources/public/data
+resources/public/css/ag-*
