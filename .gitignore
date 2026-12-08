@@ -4,6 +4,7 @@
 .shadow-cljs
 .cpcache
 .nrepl-port
+build-reports
 target
 node_modules
 resources/public/js
