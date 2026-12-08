@@ -7,7 +7,7 @@
     "postinstall": "cp node_modules/ag-grid-community/styles/ag-grid.css resources/public/css/ag-grid.css && cp node_modules/ag-grid-community/styles/ag-theme-balham.css resources/public/css/ag-theme-balham.css",
     "dev": "clojure -M:dev -m shadow.cljs.devtools.cli watch app",
     "release": "clojure -M:dev -m shadow.cljs.devtools.cli release app",
-    "clean": "rm -rf public/js",
+    "clean": "rm -rf resources/public/js/main.js target/release/* target/test/*",
     "test": "clojure -M:dev:test -m shadow.cljs.devtools.cli compile test && node target/test/test.js",
     "test:watch": "clojure -M:dev:test -m shadow.cljs.devtools.cli watch test"
   },
