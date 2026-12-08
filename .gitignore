@@ -1,5 +1,12 @@
+.clj-kondo
+.lsp
+.portal
+.shadow-cljs
 .cpcache
 .nrepl-port
+build-reports
 target
 node_modules
+resources/public/js
 resources/public/data
+resources/public/css/ag-*
