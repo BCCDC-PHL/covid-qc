@@ -11,7 +11,7 @@
 (defonce db (r/atom {}))
 
 
-(def app-version "v0.4.1")
+(def app-version "v0.4.2")
 
 
 (def genome-completeness-qc-threshold 0.85)
@@ -338,7 +338,7 @@
      [:div.app-body
       [c/panel-group {:orientation "vertical" :style {:height "100%"}}
 
-       [c/panel {:id "runs-plates-row" :defaultSize "30" :minSize "10"}
+       [c/panel {:id "runs-plates-row" :defaultSize "40" :minSize "10"}
         [c/panel-group {:orientation "horizontal"}
          [c/panel {:id "runs"
                    ;; Wide enough for a full i100 run ID plus the two count

@@ -169,16 +169,27 @@
    :filter true
    :floatingFilter true})
 
+(def selection-column-def
+  "The checkbox column: a fixed width, left out of sizeColumnsToFit so it
+  doesn't stretch when the table is widened."
+  {:width 40
+   :minWidth 40
+   :maxWidth 40
+   :resizable false
+   :suppressSizeToFit true})
+
 (defn- table
   "An ag-grid table that fills its container. `opts` is merged over the
-  defaults shared by every table on the page. `loading?` shows ag-grid's
-  loading overlay; `no-rows-message` is shown when there are no rows;
+  defaults shared by every table on the page; its :selectionColumnDef is
+  merged over `selection-column-def`. `loading?` shows ag-grid's loading
+  overlay; `no-rows-message` is shown when there are no rows;
   `on-first-data-rendered` is called with the grid event once rows appear."
   [{:keys [loading? no-rows-message on-first-data-rendered]} opts]
   [:div {:class "ag-theme-balham"
          :style {:height "100%"}}
    [ag-grid-react
     (merge {:loading (boolean loading?)
+            :selectionColumnDef (merge selection-column-def (:selectionColumnDef opts))
             :overlayNoRowsTemplate (or no-rows-message "No rows")
             :defaultColDef default-col-def
             :theme "legacy"
@@ -188,14 +199,14 @@
                                    (.sizeColumnsToFit (.-api e))
                                    (when on-first-data-rendered (on-first-data-rendered e)))
             :onGridSizeChanged (fn [^js e] (.sizeColumnsToFit (.-api e)))}
-           opts)]])
+           (dissoc opts :selectionColumnDef))]])
 
 (def runs-table-column-defs
   ;; Run ID takes whatever width the numeric columns leave (they have
   ;; maxWidths); a truncated ID shows in full as a tooltip.
   [{:field "run_id"
     :headerName "Run ID"
-    :minWidth 200
+    :minWidth 280
     :filter "agTextColumnFilter"
     :cellRenderer (id-cell-renderer :copy-button? true)
     :tooltipField "run_id"
@@ -240,8 +251,8 @@
 
    {:field "tree_link"
     :headerName "Tree"
-    :minWidth 72
-    :maxWidth 72
+    :minWidth 75
+    :maxWidth 80
     :sortable false
     :filter false
     :floatingFilter false
@@ -249,8 +260,8 @@
 
    {:field "coverage_profile_link"
     :headerName "Coverage Profile"
-    :minWidth 130
-    :maxWidth 130
+    :minWidth 140
+    :maxWidth 145
     :sortable false
     :filter false
     :floatingFilter false
@@ -258,8 +269,8 @@
 
    {:field "coverage_heatmap_link"
     :headerName "Coverage Heatmap"
-    :minWidth 145
-    :maxWidth 145
+    :minWidth 160
+    :maxWidth 165
     :sortable false
     :filter false
     :floatingFilter false
@@ -366,10 +377,50 @@
                    :checkboxes true
                    :headerCheckbox true
                    :selectAll "filtered"}
+    ;; Library ID is pinned left; pin the checkbox column too so it sits
+    ;; before the ID rather than after it.
+    :selectionColumnDef {:pinned "left"}
     :onSelectionChanged on-selection-changed}])
 
 
 ;; Plots
+
+;; Chart tooltips
+;;
+;; AG Charts' default tooltips don't show which library a point (or a
+;; histogram bar) belongs to, so these charts supply their own. A tooltip
+;; renderer gets a JS params object and returns {:title ... :data [rows]}.
+
+(defn- tooltip
+  "Build a tooltip renderer result from a title and [label value] rows."
+  [title rows]
+  (clj->js {:title title
+            :data (for [[label value] rows]
+                    {:label label :value (str value)})}))
+
+
+(defn- format-number [x]
+  (if (number? x) (.toFixed x 1) "-"))
+
+
+(defn- completeness-by-ct-tooltip
+  "Tooltip for a point: the library ID, then its Ct and completeness."
+  [^js params]
+  (let [^js datum (.-datum params)]
+    (tooltip (.-library_id datum)
+             [["qPCR Ct" (format-number (.-qpcr_ct datum))]
+              ["Completeness (%)" (format-number (.-genome_completeness datum))]])))
+
+
+(defn- variants-histogram-tooltip
+  "Tooltip for a histogram bar: the variant type (series name), the bin's
+  range and how many libraries fall in it."
+  [^js params]
+  (let [[lo hi] (.-binRange params)]
+    (tooltip (or (.-title params) (.-yName params))
+             [["Range" (str lo " to " hi)]
+              ["Libraries" (.-frequency params)]])))
+
 
 (defn completeness-by-ct-plot
   "Scatter plot of genome completeness (%) against qPCR Ct.
@@ -382,9 +433,9 @@
                :data data
                :title {:text "Completeness by qPCR Ct"}
                :series [{:type "scatter"
-                         :labelKey "library_id" :labelName "Library ID"
                          :xKey "qpcr_ct" :xName "qPCR Ct"
-                         :yKey "genome_completeness" :yName "Completeness"}]
+                         :yKey "genome_completeness" :yName "Completeness"
+                         :tooltip {:renderer completeness-by-ct-tooltip}}]
                :axes {:x {:type "number" :position "bottom"}
                       :y {:type "number" :position "left"}}}}]])
 
@@ -411,7 +462,8 @@
                          {:type "histogram"
                           :xKey x-key
                           :yName y-name
-                          :bins variant-histogram-bins})
+                          :bins variant-histogram-bins
+                          :tooltip {:renderer variants-histogram-tooltip}})
                :axes {:x {:type "number" :position "bottom"}
                       :y {:type "number" :position "left"}}}}]])
 
