@@ -3,6 +3,10 @@
  :builds {:test {:target :node-test
                  :output-to "target/test/test.js"
                  :ns-regexp "-test$"
+                 ;; Bundle npm packages instead of loading them with Node's
+                 ;; require: ag-charts-react ships a CommonJS file inside an
+                 ;; ES-module package, which Node refuses to load.
+                 :js-options {:js-provider :shadow}
                  :autorun true}
           :app {:target :browser
                 :output-dir "resources/public/js"
