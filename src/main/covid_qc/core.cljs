@@ -11,7 +11,7 @@
 (defonce db (r/atom {}))
 
 
-(def app-version "v0.4.1")
+(def app-version "v0.4.2")
 
 
 (def genome-completeness-qc-threshold 0.85)
