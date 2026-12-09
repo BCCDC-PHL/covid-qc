@@ -1,33 +1,43 @@
 (ns covid-qc.core
-  (:require-macros [cljs.core.async.macros :refer [go]])
   (:require [clojure.set]
             [clojure.string]
             [reagent.core :as r]
             [reagent.dom.client :as rdomc]
             [ag-grid-community :as ag-grid-community]
             [ag-charts-community :as ag-charts-community]
-            [cljs-http.client :as http]
-            [cljs.core.async :refer [<!]]
-            [covid-qc.components :as c]))
+            [covid-qc.components :as c]
+            [covid-qc.requests :as requests]))
 
 (defonce db (r/atom {}))
 
 
-(def app-version "v0.4.0")
+(def app-version "v0.4.1")
 
 
 (def genome-completeness-qc-threshold 0.85)
 
 
 (defn mean
-  "Calculate the artithmetic mean of a collection of numbers"
+  "Calculate the arithmetic mean of a collection of numbers.
+  Returns nil for an empty collection."
   [coll]
-  (/ (reduce + coll) (count coll)))
+  (when (seq coll)
+    (/ (reduce + coll) (count coll))))
 
 
-(defn round-number 
-   [f]
-   (/ (.round js/Math (* 100 f)) 100))
+(defn percent
+  "`n` as a percentage of `total`, or nil if `total` is zero."
+  [n total]
+  (when (pos? total)
+    (* (/ n total) 100)))
+
+
+(defn round-number
+  "Round to 2 decimal places. Missing values stay missing rather than
+  becoming 0."
+  [f]
+  (when (number? f)
+    (/ (.round js/Math (* 100 f)) 100)))
 
 
 (defn proportion-to-percent [x]
@@ -40,17 +50,35 @@
   (some #(= elem %) coll))
 
 
+;; Data loading
+;;
+;; Every load goes through `requests/fetch-json!`, which records progress
+;; and failures under :requests in the db (see covid-qc.requests).
+
+(defn records?
+  "True if `x` is a sequence of maps, the shape of every QC data file."
+  [x]
+  (and (sequential? x) (every? map? x)))
+
+
+(defn runs? [x]
+  (and (records? x) (every? :run_id x)))
+
+
 (defn load-plates-by-run []
-  (go (let [response (<! (http/get "data/plates_by_run.json"))]
-        (swap! db assoc-in [:runs] (:body response)))))
+  (requests/fetch-json! db "data/plates_by_run.json"
+                        {:label "Sequencing runs"
+                         :valid? runs?
+                         :tags {:kind :runs}
+                         :on-success #(swap! db assoc :runs %)}))
 
 
 (defn load-ncov-tools-qc-summary [run-id plate-id]
-  (go (let [filename (str run-id "_" plate-id "_summary_qc.json")
-            path (str "data/ncov-tools-summary/" filename)
-            response (<! (http/get path))]
-        (cond (= 200 (:status response))
-          (swap! db assoc-in [:ncov-tools-qc-summaries plate-id] (:body response))))))
+  (requests/fetch-json! db (str "data/ncov-tools-summary/" run-id "_" plate-id "_summary_qc.json")
+                        {:label (str "ncov-tools summary for " run-id " plate " plate-id)
+                         :valid? records?
+                         :tags {:kind :ncov-tools-summary :run-id run-id :plate-id plate-id}
+                         :on-success #(swap! db assoc-in [:ncov-tools-qc-summaries plate-id] %)}))
 
 
 (defn summarize-artic-qc-summary-by-plate 
@@ -60,7 +88,7 @@
         num-libraries (count artic-qc-summary-for-plate)
         failed-libraries (filter #(< (/ (:genome_completeness %) 100) genome-completeness-qc-threshold) artic-qc-summary-for-plate)
         num-failed (count failed-libraries)
-        percent-failed (* (/ num-failed num-libraries) 100)]
+        percent-failed (percent num-failed num-libraries)]
     {:num_libraries num-libraries
      :percent_failed percent-failed}))
 
@@ -71,13 +99,13 @@
   (let [num-libraries (count ncov-tools-qc-summary)
         failed-libraries (filter #(< (:genome_completeness %) genome-completeness-qc-threshold) ncov-tools-qc-summary)
         num-failed (count failed-libraries)
-        percent-failed (* (/ num-failed num-libraries) 100)
+        percent-failed (percent num-failed num-libraries)
         avail-ct-failed (filter #(and (not (nil? %)) (not (zero? %))) (map :qpcr_ct failed-libraries))
         avg-ct-failed (mean avail-ct-failed)
         num-ct-avail-failed (count avail-ct-failed)
         num-excess-ambig (count (filter #(contains? (set (:qc_pass %)) "EXCESS_AMBIGUITY") ncov-tools-qc-summary))
-        percent-excess-ambig (* (/ num-excess-ambig num-libraries) 100)
-        avg-median-depth (mean (map :median_sequencing_depth ncov-tools-qc-summary))]
+        percent-excess-ambig (percent num-excess-ambig num-libraries)
+        avg-median-depth (mean (keep :median_sequencing_depth ncov-tools-qc-summary))]
     {:num_libraries num-libraries
      :percent_failed percent-failed
      :percent_excess_ambiguity percent-excess-ambig
@@ -87,26 +115,36 @@
 
 
 (defn load-artic-qc-summary [run-id]
-  (go (let [filename (str run-id "_qc.json")
-            path (str "data/artic-qc/" filename)
-            response (<! (http/get path))]
-        (cond (= 200 (:status response))
-          (swap! db assoc-in [:artic-qc-summaries run-id] (:body response))))))
+  (requests/fetch-json! db (str "data/artic-qc/" run-id "_qc.json")
+                        {:label (str "ARTIC QC for " run-id)
+                         :valid? records?
+                         :tags {:kind :artic-qc :run-id run-id}
+                         :on-success #(swap! db assoc-in [:artic-qc-summaries run-id] %)}))
 
 
-(defn load-amplicon-coverage [run-id library-id]
-  (go (let [filename (str library-id "_amplicon_depth.json")
-            path (str "data/ncov-tools-qc-sequencing/" run-id "/" filename)
-            response (<! (http/get path))]
-        (cond (= 200 (:status response))
-          (swap! db assoc-in [:selected-amplicon-coverage (keyword library-id)] (:body response))))))
+(defn library-selected? [db-state library-id]
+  (some #(= library-id (:library_id %)) (:selected-libraries db-state)))
 
 
-(defn get-selected-rows [e]
-  (map #(js->clj (.-data %) :keywordize-keys true)
-       (-> e
-           .-api
-           .getSelectedNodes)))
+(defn load-amplicon-coverage
+  "Load amplicon depths for a library. Not every library has them (e.g.
+  some controls), so a missing file isn't treated as an error. Results that
+  arrive after the library has been deselected are dropped."
+  [run-id library-id]
+  (requests/fetch-json! db (str "data/ncov-tools-qc-sequencing/" run-id "/" library-id "_amplicon_depth.json")
+                        {:label (str "Amplicon depths for " library-id)
+                         :valid? records?
+                         :optional? true
+                         :tags {:kind :amplicon-depth :library-id library-id}
+                         :on-success #(when (library-selected? @db library-id)
+                                        (swap! db assoc-in [:selected-amplicon-coverage (keyword library-id)] %))}))
+
+
+(defn get-selected-rows
+  "Selected rows of the grid that fired selectionChanged event `e`."
+  [^js e]
+  (map (fn [^js node] (js->clj (.-data node) :keywordize-keys true))
+       (.getSelectedNodes (.-api e))))
 
 
 (defn expand-run 
@@ -123,37 +161,45 @@
     (swap! db assoc-in [:selected-plate-id] selected-plate-id)))
 
 
-(defn run-selected [e]
+(defn run-selected
+  "Loads QC data for any runs that weren't already selected."
+  [e]
   (let [previously-selected-run-ids (:selected-run-ids @db)
         currently-selected-run-ids (map :run_id (get-selected-rows e))
-        newly-selected-run-ids (clojure.set/difference (set currently-selected-run-ids) (set previously-selected-run-ids))
-        currently-selected-runs (filter #(in? currently-selected-run-ids (:run_id %)) (:runs @db))
-        newly-selected-runs (filter #(in? newly-selected-run-ids (:run_id %)) (:runs @db))
-        newly-selected-runs-expanded (mapcat expand-run newly-selected-runs) ;; ({:run_id a :plate_id 1} {:run_id a :plate_id 2} {:run_id b :plate_id 1} {:run_id b :plate_id 2})
-        currently-loaded-ncov-tools-qc-summary-plate-ids (:ncov-tools-qc-summaries @db)]
-    (doall
-     (map #(load-ncov-tools-qc-summary (:run_id %) (:plate_id %)) newly-selected-runs-expanded))
-    (doall
-     (map load-artic-qc-summary newly-selected-run-ids))
-    (swap! db assoc-in [:selected-run-ids] currently-selected-run-ids)))
+        newly-selected-run-ids (clojure.set/difference (set currently-selected-run-ids)
+                                                       (set previously-selected-run-ids))
+        newly-selected-runs (filter #(contains? newly-selected-run-ids (:run_id %)) (:runs @db))]
+    (doseq [{:keys [run_id plate_id]} (mapcat expand-run newly-selected-runs)]
+      (load-ncov-tools-qc-summary run_id plate_id))
+    (doseq [run-id newly-selected-run-ids]
+      (load-artic-qc-summary run-id))
+    (swap! db assoc :selected-run-ids currently-selected-run-ids)))
+
+
+(defn restore-run-selection
+  "Select the runs recorded in the db once the runs grid has rows. The grid
+  forgets its selection when it remounts (in development, Reagent remounts
+  the whole app on every hot reload), and this keeps the checkboxes in step
+  with the other tables. Selects them in one call so there's a single
+  selectionChanged event."
+  [^js e]
+  (let [selected-run-ids (set (:selected-run-ids @db))
+        api (.-api e)
+        nodes #js []]
+    (when (seq selected-run-ids)
+      (.forEachNode api (fn [^js node]
+                          (when (contains? selected-run-ids (.-id node))
+                            (.push nodes node))))
+      (.setNodesSelected api #js {:nodes nodes :newValue true}))))
 
 
 (defn library-selected
-  ""
+  "Loads amplicon depths for the selected libraries."
   [e]
-  (swap! db assoc-in [:selected-libraries] (get-selected-rows e))
-  (if (:selected-libraries @db)
-    (do
-      (swap! db assoc-in [:selected-amplicon-coverage] nil)
-      (doall
-       (map #(apply load-amplicon-coverage %) (map (juxt :run_id :library_id) (:selected-libraries @db)))))
-    (swap! db assoc-in [:selected-amplicon-coverage] nil)))
-
-
-(defn get-plates-for-run-id 
-  ""
-  [run-id]
-  (mapcat expand-run (filter #(= run-id (:run_id %)) (:runs @db))))
+  (let [selected-libraries (get-selected-rows e)]
+    (swap! db assoc :selected-libraries selected-libraries :selected-amplicon-coverage nil)
+    (doseq [{:keys [run_id library_id]} selected-libraries]
+      (load-amplicon-coverage run_id library_id))))
 
 
 (defn library-id-to-well [lib-id]
@@ -233,43 +279,113 @@
                    (map (fn [[lib depths]] [lib (get depths i)]) depths-by-library)))}))
 
 
-(defn app []
+;; Loading and empty states
+
+(defn runs-no-rows-message [db-state]
+  (if (= :error (get-in db-state [:requests "data/plates_by_run.json" :status]))
+    "Sequencing runs couldn't be loaded (see the message above)"
+    "No sequencing runs"))
+
+
+(defn plates-no-rows-message [db-state]
+  (if (empty? (:selected-run-ids db-state))
+    "Select one or more runs to see their plates"
+    "No plates for the selected runs"))
+
+
+(defn libraries-no-rows-message [db-state]
+  (if (nil? (:selected-plate-id db-state))
+    "Select a plate to see its libraries"
+    "No libraries for the selected plate"))
+
+
+(defn plates-loading?
+  "True while QC summaries for any selected run are still loading."
+  [db-state]
+  (let [run-ids (set (:selected-run-ids db-state))]
+    (or (requests/loading? db-state {:kind :ncov-tools-summary :run-id run-ids})
+        (requests/loading? db-state {:kind :artic-qc :run-id run-ids}))))
+
+
+(defn libraries-loading?
+  "True while the selected plate's ncov-tools summary is still loading."
+  [db-state]
+  (requests/loading? db-state {:kind :ncov-tools-summary
+                               :plate-id (:selected-plate-id db-state)}))
+
+
+(defn dismiss-error! [url]
+  (swap! db requests/dismiss url))
+
+
+;; Layout
+;;
+;; The page is a flex column (.app in style.css): the header and any error
+;; banner take the height they need and .app-body fills the rest. Inside the
+;; body, resizable panels (also flexbox under the hood) make three rows:
+;; runs | plates, the two plots, and libraries | amplicon coverage. Each
+;; panel has its own error boundary, so a rendering bug in one leaves the
+;; others working.
+
+(defn app
+  "Root component."
+  []
   (let [db-state @db]
     [:div.app
      [c/header app-version]
+     [c/error-banner {:errors (requests/errors db-state)
+                      :on-dismiss dismiss-error!}]
      [:div.app-body
       [c/panel-group {:orientation "vertical" :style {:height "100%"}}
 
        [c/panel {:id "runs-plates-row" :defaultSize "30" :minSize "10"}
         [c/panel-group {:orientation "horizontal"}
-         [c/panel {:id "runs" :defaultSize "28" :minSize "10"}
-          [c/runs-table {:row-data (runs-row-data (:runs db-state))
-                         :on-selection-changed run-selected}]]
+         [c/panel {:id "runs"
+                   ;; Wide enough for a full i100 run ID plus the two count
+                   ;; columns; keeps its width when the window is resized.
+                   :defaultSize "560px"
+                   :minSize "300px"
+                   :groupResizeBehavior "preserve-pixel-size"}
+          [c/error-boundary
+           [c/runs-table {:row-data (runs-row-data (:runs db-state))
+                          :loading? (requests/loading? db-state {:kind :runs})
+                          :no-rows-message (runs-no-rows-message db-state)
+                          :on-first-data-rendered restore-run-selection
+                          :on-selection-changed run-selected}]]]
          [c/resize-handle]
-         [c/panel {:id "plates" :minSize "10"}
-          [c/plates-table {:row-data (plates-row-data db-state)
-                           :on-selection-changed plate-selected}]]]]
+         [c/panel {:id "plates" :minSize "20"}
+          [c/error-boundary
+           [c/plates-table {:row-data (plates-row-data db-state)
+                            :loading? (plates-loading? db-state)
+                            :no-rows-message (plates-no-rows-message db-state)
+                            :on-selection-changed plate-selected}]]]]]
 
        [c/resize-handle]
 
        [c/panel {:id "plots-row" :defaultSize "35" :minSize "10"}
         [c/panel-group {:orientation "horizontal"}
          [c/panel {:id "completeness-by-ct" :defaultSize "50" :minSize "10"}
-          [c/completeness-by-ct-plot (completeness-by-ct-data db-state)]]
+          [c/error-boundary
+           [c/completeness-by-ct-plot (completeness-by-ct-data db-state)]]]
          [c/resize-handle]
          [c/panel {:id "variants-histogram" :minSize "10"}
-          [c/variants-histogram-plot (variants-histogram-data db-state)]]]]
+          [c/error-boundary
+           [c/variants-histogram-plot (variants-histogram-data db-state)]]]]]
 
        [c/resize-handle]
 
        [c/panel {:id "libraries-coverage-row" :defaultSize "35" :minSize "10"}
         [c/panel-group {:orientation "horizontal"}
          [c/panel {:id "libraries" :defaultSize "50" :minSize "10"}
-          [c/libraries-table {:row-data (libraries-row-data db-state)
-                              :on-selection-changed library-selected}]]
+          [c/error-boundary
+           [c/libraries-table {:row-data (libraries-row-data db-state)
+                               :loading? (libraries-loading? db-state)
+                               :no-rows-message (libraries-no-rows-message db-state)
+                               :on-selection-changed library-selected}]]]
          [c/resize-handle]
          [c/panel {:id "amplicon-coverage" :minSize "10"}
-          [c/amplicon-coverage-plot (amplicon-coverage-data (:selected-amplicon-coverage db-state))]]]]]]]))
+          [c/error-boundary
+           [c/amplicon-coverage-plot (amplicon-coverage-data (:selected-amplicon-coverage db-state))]]]]]]]]))
 
 ;;
 

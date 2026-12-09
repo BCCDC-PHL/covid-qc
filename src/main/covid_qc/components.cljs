@@ -40,19 +40,107 @@
 ;; Header
 
 (defn header
-  "Page header with title, app version and logo."
+  "Page header: title and app version on the left, logo on the right.
+  Styled by the .app-header rules in style.css."
   [app-version]
-  [:header.app-header {:style {:display "grid"
-                               :grid-template-columns "repeat(2, 1fr)"
-                               :align-items "center"}}
-   [:div {:style {:display "grid"
-                  :grid-template-columns "repeat(2, 1fr)"
-                  :align-items "center"}}
-    [:h1 {:style {:font-family "Arial" :color "#004a87" :margin 0}} "COVID-19 Genomics QC"]
-    [:p {:style {:font-family "Arial" :color "grey" :justify-self "start" :margin 0}} app-version]]
-   [:div {:style {:display "grid" :align-self "center" :justify-self "end"}}
-    [:img {:src "images/bccdc_logo.svg" :height "48px"}]]])
+  [:header.app-header
+   [:div.app-title
+    [:h1 "COVID-19 Genomics QC"]
+    [:span.app-version app-version]]
+   [:img {:src "images/bccdc_logo.svg" :alt "BCCDC logo" :height "48px"}]])
 
+
+;; Errors
+
+(defn error-banner
+  "Lists data files that failed to load, each with Retry and Dismiss.
+  `errors` is a seq of [url request] pairs (see covid-qc.requests/errors).
+  Renders nothing when there are no errors."
+  [{:keys [errors on-dismiss]}]
+  (when (seq errors)
+    [:div.error-banner {:role "alert"}
+     (for [[url {:keys [label message retry]}] errors]
+       ^{:key url}
+       [:div.error-banner-item
+        [:span [:strong "Couldn't load " label ": "] message]
+        [:span.error-banner-actions
+         [:button {:on-click retry} "Retry"]
+         [:button {:on-click #(on-dismiss url) :aria-label "Dismiss"} "\u00d7"]]])]))
+
+(def error-boundary
+  "Catches errors thrown while rendering its children, so a bug in one panel
+  shows a message there instead of blanking the whole page.
+
+  The error has to live in React state set by getDerivedStateFromError:
+  React re-renders the boundary straight after that, before
+  componentDidCatch runs, so anything set later is too late."
+  (r/create-class
+   {:display-name "ErrorBoundary"
+    :get-derived-state-from-error (fn [e] #js {:error e})
+    :component-did-catch (fn [_this e _info]
+                           (js/console.error "Render error caught by boundary" e))
+    :reagent-render
+    (fn [& children]
+      (let [^js this (r/current-component)
+            ^js state (.-state this)
+            error (when state (.-error state))]
+        (if error
+          [:div.panel-error
+           [:p [:strong "Something went wrong displaying this panel."]]
+           [:p.panel-error-detail (str (or (ex-message error) (.-message ^js error) error))]
+           [:button {:on-click #(.setState this #js {:error nil})} "Try again"]]
+          (into [:<>] children))))}))
+
+;; ID cells
+;;
+;; IDs like 20251201_SH01234_0012_ASC2104829-SC3 contain a "-", which the
+;; browser treats as a word break, so double-clicking only selects part of
+;; the ID. These cells select the whole ID on double-click instead, and can
+;; show a button that copies it.
+
+(defn- select-contents!
+  "Select all the text inside DOM element `el`."
+  [el]
+  (some-> (js/window.getSelection) (.selectAllChildren el)))
+
+(defn- copy-button
+  "Copies `text` to the clipboard and briefly shows a tick. Needs a secure
+  context (https or localhost); clipboard failures fall back to selecting
+  the text so the user can press Ctrl+C."
+  [text select-fallback!]
+  (let [copied? (r/atom false)]
+    (fn [text select-fallback!]
+      [:button.copy-button
+       {:type "button"
+        :title "Copy to clipboard"
+        :aria-label (str "Copy " text)
+        :on-click (fn [e]
+                    (.stopPropagation e)
+                    (-> (js/navigator.clipboard.writeText text)
+                        (.then (fn []
+                                 (reset! copied? true)
+                                 (js/setTimeout #(reset! copied? false) 1500)))
+                        (.catch (fn [_] (select-fallback!)))))}
+       (if @copied? "\u2713" "\u29c9")])))
+
+(defn- id-cell
+  [{:keys [value copy-button?]}]
+  (let [text-el (atom nil)
+        select! #(some-> @text-el select-contents!)]
+    [:span.id-cell
+     [:span.id-cell-text {:ref #(reset! text-el %)
+                          :on-double-click select!}
+      value]
+     (when (and copy-button? value js/navigator.clipboard)
+       [copy-button value select!])]))
+
+(defn id-cell-renderer
+  "Returns a cellRenderer for ID columns: double-clicking selects the whole
+  ID. With `copy-button?`, a copy button appears when the row is hovered."
+  [& {:keys [copy-button?]}]
+  (fn [^js params]
+    (r/as-element [id-cell {:value (.-value params)
+                            :copy-button? copy-button?}])))
 
 ;; Cell renderers
 ;;
@@ -73,16 +161,44 @@
 ;; Tables
 
 (def default-col-def
-  {:sortable true
+  ;; :minWidth stops sizeColumnsToFit squeezing headers into unreadable
+  ;; stubs in a narrow table; it scrolls sideways instead.
+  {:minWidth 100
+   :sortable true
    :resizable true
+   :filter true
    :floatingFilter true})
 
+(defn- table
+  "An ag-grid table that fills its container. `opts` is merged over the
+  defaults shared by every table on the page. `loading?` shows ag-grid's
+  loading overlay; `no-rows-message` is shown when there are no rows;
+  `on-first-data-rendered` is called with the grid event once rows appear."
+  [{:keys [loading? no-rows-message on-first-data-rendered]} opts]
+  [:div {:class "ag-theme-balham"
+         :style {:height "100%"}}
+   [ag-grid-react
+    (merge {:loading (boolean loading?)
+            :overlayNoRowsTemplate (or no-rows-message "No rows")
+            :defaultColDef default-col-def
+            :theme "legacy"
+            :pagination false
+            :enableCellTextSelection true
+            :onFirstDataRendered (fn [^js e]
+                                   (.sizeColumnsToFit (.-api e))
+                                   (when on-first-data-rendered (on-first-data-rendered e)))
+            :onGridSizeChanged (fn [^js e] (.sizeColumnsToFit (.-api e)))}
+           opts)]])
 
 (def runs-table-column-defs
+  ;; Run ID takes whatever width the numeric columns leave (they have
+  ;; maxWidths); a truncated ID shows in full as a tooltip.
   [{:field "run_id"
     :headerName "Run ID"
-    :minWidth 265
+    :minWidth 200
     :filter "agTextColumnFilter"
+    :cellRenderer (id-cell-renderer :copy-button? true)
+    :tooltipField "run_id"
     :comparator run-id/compare-run-ids
     :sort "desc"}
 
@@ -100,23 +216,19 @@
 
 
 (defn runs-table
-  "Sequencing runs table. Multiple runs may be selected."
-  [{:keys [row-data on-selection-changed]}]
-  [:div {:class "ag-theme-balham"
-         :style {:height "100%"}}
-   [ag-grid-react
-    {:columnDefs runs-table-column-defs
-     :defaultColDef default-col-def
-     :rowData row-data
-     :getRowId (fn [^js params] (.. params -data -run_id))
-     :theme "legacy"
-     :pagination false
-     :rowSelection {:mode "multiRow"
-                    :checkboxes true
-                    :headerCheckbox false}
-     :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
-     :onGridSizeChanged #(-> % .-api .sizeColumnsToFit)
-     :onSelectionChanged on-selection-changed}]])
+  "Sequencing runs table. Multiple runs may be selected.
+  Also takes :loading?, :no-rows-message and :on-first-data-rendered
+  (see `table`)."
+  [{:keys [row-data on-selection-changed] :as props}]
+  [table props
+   {:columnDefs runs-table-column-defs
+    :rowData row-data
+    :getRowId (fn [^js params] (.. params -data -run_id))
+    :tooltipShowMode "whenTruncated"
+    :rowSelection {:mode "multiRow"
+                   :checkboxes true
+                   :headerCheckbox false}
+    :onSelectionChanged on-selection-changed}])
 
 
 (def plates-table-column-defs
@@ -128,22 +240,28 @@
 
    {:field "tree_link"
     :headerName "Tree"
+    :minWidth 72
     :maxWidth 72
     :sortable false
+    :filter false
     :floatingFilter false
     :cellRenderer (hyperlink-button-renderer "Tree")}
 
    {:field "coverage_profile_link"
     :headerName "Coverage Profile"
+    :minWidth 130
     :maxWidth 130
     :sortable false
+    :filter false
     :floatingFilter false
     :cellRenderer (hyperlink-button-renderer "Coverage Profile")}
 
    {:field "coverage_heatmap_link"
     :headerName "Coverage Heatmap"
+    :minWidth 145
     :maxWidth 145
     :sortable false
+    :filter false
     :floatingFilter false
     :cellRenderer (hyperlink-button-renderer "Coverage Heatmap")}
 
@@ -185,24 +303,18 @@
 
 
 (defn plates-table
-  "Plates for the selected runs. A single plate may be selected."
-  [{:keys [row-data on-selection-changed]}]
-  [:div {:class "ag-theme-balham"
-         :style {:height "100%"}}
-   [ag-grid-react
-    {:columnDefs plates-table-column-defs
-     :defaultColDef default-col-def
-     :rowData row-data
-     :getRowId (fn [^js params]
-                 (let [^js data (.-data params)]
-                   (str (.-run_id data) "_" (.-plate_id data))))
-     :theme "legacy"
-     :pagination false
-     :rowSelection {:mode "singleRow"
-                    :checkboxes true}
-     :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
-     :onGridSizeChanged #(-> % .-api .sizeColumnsToFit)
-     :onSelectionChanged on-selection-changed}]])
+  "Plates for the selected runs. A single plate may be selected.
+  Also takes :loading? and :no-rows-message (see `table`)."
+  [{:keys [row-data on-selection-changed] :as props}]
+  [table props
+   {:columnDefs plates-table-column-defs
+    :rowData row-data
+    :getRowId (fn [^js params]
+                (let [^js data (.-data params)]
+                  (str (.-run_id data) "_" (.-plate_id data))))
+    :rowSelection {:mode "singleRow"
+                   :checkboxes true}
+    :onSelectionChanged on-selection-changed}])
 
 
 (def libraries-table-column-defs
@@ -210,6 +322,7 @@
     :headerName "Library ID"
     :maxWidth 200
     :filter "agTextColumnFilter"
+    :cellRenderer (id-cell-renderer)
     :pinned "left"}
 
    {:field "well"
@@ -242,24 +355,18 @@
 
 
 (defn libraries-table
-  "Libraries on the selected plate. Multiple libraries may be selected."
-  [{:keys [row-data on-selection-changed]}]
-  [:div {:class "ag-theme-balham"
-         :style {:height "100%"}}
-   [ag-grid-react
-    {:columnDefs libraries-table-column-defs
-     :defaultColDef default-col-def
-     :rowData row-data
-     :getRowId (fn [^js params] (.. params -data -library_id))
-     :theme "legacy"
-     :pagination false
-     :rowSelection {:mode "multiRow"
-                    :checkboxes true
-                    :headerCheckbox true
-                    :selectAll "filtered"}
-     :onFirstDataRendered #(-> % .-api .sizeColumnsToFit)
-     :onGridSizeChanged #(-> % .-api .sizeColumnsToFit)
-     :onSelectionChanged on-selection-changed}]])
+  "Libraries on the selected plate. Multiple libraries may be selected.
+  Also takes :loading? and :no-rows-message (see `table`)."
+  [{:keys [row-data on-selection-changed] :as props}]
+  [table props
+   {:columnDefs libraries-table-column-defs
+    :rowData row-data
+    :getRowId (fn [^js params] (.. params -data -library_id))
+    :rowSelection {:mode "multiRow"
+                   :checkboxes true
+                   :headerCheckbox true
+                   :selectAll "filtered"}
+    :onSelectionChanged on-selection-changed}])
 
 
 ;; Plots

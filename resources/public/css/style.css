@@ -1,3 +1,9 @@
+/* Layout is all flexbox. The two properties worth knowing:
+     display: flex;            lay children out in a row...
+     flex-direction: column;   ...or in a column instead.
+   Then on each child, `flex: 0 0 auto` means "take the size of your content"
+   and `flex: 1 1 auto` means "grow to fill whatever space is left". */
+
 /* The app fills the viewport (the iframe, when embedded) without scrolling.
    --app-top-offset reserves space for the wrapper's menu button, which
    overlays the top of the page. Set it to 0px if the page isn't embedded. */
@@ -7,6 +13,7 @@
   --resize-handle-size: 6px;
   --resize-handle-color: #e2e2e2;
   --resize-handle-active-color: #004a87;
+  --brand-color: #004a87;
 }
 
 html, body, #app {
@@ -15,6 +22,7 @@ html, body, #app {
   overflow: hidden;
 }
 
+/* Page: header on top, body filling the rest. */
 .app {
   box-sizing: border-box;
   height: 100%;
@@ -24,12 +32,34 @@ html, body, #app {
   gap: var(--app-gap);
 }
 
+/* Header: title block pushed left, logo pushed right. */
 .app-header {
   flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: Arial, sans-serif;
+}
+
+.app-title {
+  display: flex;
+  align-items: baseline;
+  gap: 1em;
+}
+
+.app-title h1 {
+  margin: 0;
+  color: var(--brand-color);
+}
+
+.app-version {
+  color: grey;
 }
 
 .app-body {
   flex: 1 1 auto;
+  /* Without this a flex child won't shrink below its content's height,
+     so the tables would push the page taller than the window. */
   min-height: 0;
 }
 
@@ -39,9 +69,18 @@ html, body, #app {
   border: 1px solid lightgrey;
 }
 
-/* flex-basis is the handle's width in a row and its height in a column. */
+/* react-resizable-panels puts an inline `flex: 0 0 auto` on the handle, which
+   beats any flex-basis set here, so size it with width/height instead.
+   A "vertical" separator is a vertical bar between side-by-side panels. */
+.resize-handle[aria-orientation="vertical"] {
+  width: var(--resize-handle-size);
+}
+
+.resize-handle[aria-orientation="horizontal"] {
+  height: var(--resize-handle-size);
+}
+
 .resize-handle {
-  flex: 0 0 var(--resize-handle-size);
   background-color: var(--resize-handle-color);
   border-radius: 2px;
   transition: background-color 0.15s;
@@ -53,4 +92,87 @@ html, body, #app {
 .resize-handle[data-separator="active"] {
   background-color: var(--resize-handle-active-color);
   outline: none;
+}
+
+/* Errors */
+
+.error-banner {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+}
+
+.error-banner-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+  padding: 4px 8px;
+  background-color: #fdecea;
+  border: 1px solid #e6675e;
+  border-radius: 3px;
+  color: #611a15;
+}
+
+.error-banner-actions {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.panel-error {
+  box-sizing: border-box;
+  height: 100%;
+  padding: 1em;
+  border: 1px solid #e6675e;
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+}
+
+.panel-error-detail {
+  color: grey;
+  font-family: monospace;
+}
+
+/* ID cells (see id-cell-renderer) */
+
+.id-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 0 1 auto: as wide as the ID (shrinking with an ellipsis if needed) rather
+   than filling the cell, so the copy button sits right after the ID instead
+   of at the far edge, where Firefox's overlay scrollbar can cover it. */
+.id-cell-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.copy-button {
+  flex: 0 0 auto;
+  visibility: hidden;
+  padding: 0 4px;
+  line-height: 16px;
+  font-size: 13px;
+  color: var(--brand-color);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.ag-row-hover .copy-button,
+.copy-button:focus-visible {
+  visibility: visible;
+}
+
+.copy-button:hover {
+  border-color: var(--brand-color);
 }
